@@ -28,7 +28,12 @@
 
 ## 📸 应用截图
 
-<!-- 可以在这里添加应用截图 -->
+<p align="center">
+  <img src="screenshots/1.png" width="24%" />
+  <img src="screenshots/2.jpg" width="24%" />
+  <img src="screenshots/3.jpg" width="24%" />
+  <img src="screenshots/4.jpg" width="24%" />
+</p>
 
 ## 📦 下载安装
 
@@ -71,7 +76,7 @@ cd AUSTLogin
 
 | 通道 | 说明 |
 |------|------|
-| 校园网 | 使用校园网出口，适合校内资源访问 |
+| 校内免费资源 | 使用校园局域网出口，适合校内资源访问 |
 | 中国移动 | 使用移动宽带出口 |
 | 中国联通 | 使用联通宽带出口 |
 | 中国电信 | 使用电信宽带出口 |
