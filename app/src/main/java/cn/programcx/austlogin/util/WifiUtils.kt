@@ -3,9 +3,11 @@ package cn.programcx.austlogin.util
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.core.content.ContextCompat
 
 /**
@@ -15,12 +17,31 @@ import androidx.core.content.ContextCompat
 object WifiUtils {
 
     /**
+     * 检查位置服务是否开启
+     * Android 9.0+ 获取WiFi SSID需要开启位置服务
+     */
+    fun isLocationEnabled(context: Context): Boolean {
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            locationManager.isLocationEnabled
+        } else {
+            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    /**
      * 获取当前连接的WiFi信息（即使WiFi没有互联网也能获取）
      */
     fun getCurrentWifiInfo(context: Context): WifiConnectionInfo? {
         // 检查权限
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) 
             != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+
+        // 检查位置服务是否开启（Android 9.0+ 需要）
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !isLocationEnabled(context)) {
             return null
         }
 
@@ -97,8 +118,21 @@ object WifiUtils {
      * 获取WiFi连接状态描述
      */
     fun getWifiStatusDescription(context: Context): String {
+        // 检查位置权限
+        val hasLocationPermission = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        
+        // 检查位置服务是否开启
+        val locationEnabled = isLocationEnabled(context)
+        
+        // 检查WiFi是否连接
+        val wifiConnected = isWifiConnected(context)
+        
         return when {
-            !isWifiConnected(context) -> "未连接WiFi"
+            !hasLocationPermission -> "需要位置权限"
+            !locationEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> "请开启位置服务以获取WiFi信息"
+            !wifiConnected -> "未连接WiFi"
             isWifiHasInternet(context) -> "已连接（有网络）"
             else -> "已连接（无网络）"
         }

@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cn.programcx.austlogin.data.model.IspType
@@ -143,6 +144,8 @@ private fun CurrentWifiCard(
     isLoading: Boolean
 ) {
     var showIspSelector by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val wifiStatusDescription = remember(wifiInfo) { WifiUtils.getWifiStatusDescription(context) }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(20.dp)) {
@@ -290,9 +293,13 @@ private fun CurrentWifiCard(
                     Text(if (hasInternet) "断开连接" else "未连接网络")
                 }
             } else {
-                Text(text = "未连接到WiFi", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = wifiStatusDescription, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "请先连接校园WiFi后再进行登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = if (!WifiUtils.isLocationEnabled(context)) "请开启手机定位服务后重试" else "请先连接校园WiFi后再进行登录",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -300,7 +307,9 @@ private fun CurrentWifiCard(
 
 @Composable
 private fun QuickActionsCard(currentWifiInfo: WifiUtils.WifiConnectionInfo?, wifiConfigs: List<WifiConfig>, onAddCurrentWifi: () -> Unit) {
+    val context = LocalContext.current
     val isCurrentWifiAdded = currentWifiInfo?.let { wifi -> wifiConfigs.any { it.ssid == wifi.ssid } } ?: false
+    val wifiStatusDescription = remember(currentWifiInfo) { WifiUtils.getWifiStatusDescription(context) }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(text = "快速操作", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -308,7 +317,7 @@ private fun QuickActionsCard(currentWifiInfo: WifiUtils.WifiConnectionInfo?, wif
             OutlinedButton(onClick = onAddCurrentWifi, enabled = currentWifiInfo != null && !isCurrentWifiAdded, modifier = Modifier.fillMaxWidth()) {
                 Icon(imageVector = if (isCurrentWifiAdded) Icons.Filled.Check else Icons.Filled.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = if (isCurrentWifiAdded) "当前WiFi已添加" else if (currentWifiInfo != null) "添加当前WiFi到自动登录" else "未连接WiFi")
+                Text(text = if (isCurrentWifiAdded) "当前WiFi已添加" else if (currentWifiInfo != null) "添加当前WiFi到自动登录" else wifiStatusDescription)
             }
         }
     }

@@ -41,10 +41,10 @@ fun AboutScreen(
                 text = {
                     Text(
                         "新版本 ${newVersionInfo?.version} 已发布！" +
-                                "\n 发布时间：${newVersionInfo?.releaseDate}" +
-                                "\n 主要更新内容：" +
-                                "\n ${newVersionInfo?.content}" +
-                                "\n 是否更新？"
+                                "\n发布时间：${newVersionInfo?.releaseDate}" +
+                                "\n主要更新内容：" +
+                                "\n${newVersionInfo?.content}\n" +
+                                "\n是否更新？"
                     )
                 },
                 confirmButton = {

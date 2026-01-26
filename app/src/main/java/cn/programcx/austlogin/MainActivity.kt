@@ -1,12 +1,16 @@
 package cn.programcx.austlogin
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -66,11 +70,19 @@ class MainActivity : ComponentActivity() {
             val windowSizeClass = calculateWindowSizeClass(this)
 
             var updateDialogVisibility by remember { mutableStateOf(false) }
+            var showBatteryOptimizationDialog by remember { mutableStateOf(false) }
             val newVersionAvailable by viewModel.hasNewVersion.collectAsState()
             val updateVersionInfo by viewModel.newVersionInfo.collectAsState()
             LaunchedEffect(newVersionAvailable){
                 if (newVersionAvailable){
                     updateDialogVisibility = true
+                }
+            }
+            
+            // 检查是否需要显示电池优化对话框
+            LaunchedEffect(Unit) {
+                if (shouldShowBatteryOptimizationDialog()) {
+                    showBatteryOptimizationDialog = true
                 }
             }
             AUSTLoginTheme(
@@ -103,10 +115,10 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = { updateDialogVisibility = false },
                         title = { Text(text = "新版本 ${updateVersionInfo?.version} 来袭") },
                         text = { Text("新版本 ${updateVersionInfo?.version} 已发布！" +
-                                "\n 发布时间：${updateVersionInfo?.releaseDate}" +
-                                "\n 主要更新内容：" +
-                                "\n ${updateVersionInfo?.content}" +
-                                "\n 是否更新？") },
+                                "\n发布时间：${updateVersionInfo?.releaseDate}" +
+                                "\n主要更新内容：" +
+                                "\n${updateVersionInfo?.content}\n" +
+                                "\n是否更新？") },
                         confirmButton = {
                             TextButton(
                                 onClick = {
@@ -124,6 +136,40 @@ class MainActivity : ComponentActivity() {
                                 }
                             ) {
                                 Text("稍后更新")
+                            }
+                        },
+                    )
+                }
+                
+                // 电池优化豁免对话框
+                if (showBatteryOptimizationDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showBatteryOptimizationDialog = false },
+                        title = { Text(text = "允许后台运行") },
+                        text = { 
+                            Text(
+                                "为了确保自动登录功能正常工作，需要允许应用在后台持续运行。\n\n" +
+                                "请在接下来的设置页面中选择\"允许\"或\"拒绝\"，否则系统可能会在省电模式下终止应用，导致无法自动登录校园网。"
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showBatteryOptimizationDialog = false
+                                    openBatteryOptimizationSettings()
+                                }
+                            ) {
+                                Text("去设置", color = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    showBatteryOptimizationDialog = false
+                                    markBatteryOptimizationRequested()
+                                }
+                            ) {
+                                Text("暂不设置")
                             }
                         },
                     )
@@ -168,6 +214,59 @@ class MainActivity : ComponentActivity() {
 
         if (permissionsToRequest.isNotEmpty()) {
             requestPermissionLauncher.launch(permissionsToRequest.toTypedArray())
+        }
+    }
+    
+    /**
+     * 检查是否需要显示电池优化对话框
+     */
+    private fun shouldShowBatteryOptimizationDialog(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val packageName = packageName
+            
+            // 如果已经豁免，不需要显示
+            if (powerManager.isIgnoringBatteryOptimizations(packageName)) {
+                return false
+            }
+            
+            // 检查是否是首次请求
+            val prefs = getSharedPreferences("battery_optimization", Context.MODE_PRIVATE)
+            return !prefs.getBoolean("has_requested", false)
+        }
+        return false
+    }
+    
+    /**
+     * 标记已请求过电池优化豁免
+     */
+    private fun markBatteryOptimizationRequested() {
+        val prefs = getSharedPreferences("battery_optimization", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("has_requested", true).apply()
+    }
+    
+    /**
+     * 打开电池优化设置页面
+     */
+    private fun openBatteryOptimizationSettings() {
+        markBatteryOptimizationRequested()
+        
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            } catch (e: Exception) {
+                // 如果直接请求失败，跳转到电池优化设置页面
+                try {
+                    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    startActivity(intent)
+                    Toast.makeText(this, "请在列表中找到并允许 AUSTLogin 忽略电池优化", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "无法打开电池优化设置", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 

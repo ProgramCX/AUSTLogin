@@ -48,7 +48,7 @@ class AppUpdateService(private val context: Context) {
         try {
 
             val currentVersion = BuildConfig.VERSION_NAME
-
+            Log.d("AppUpdateService", "Checking for updates. Current version: ${BuildConfig.VERSION_NAME}$")
             //发送网络请求获取最新版本信息
             okHttpClient.newCall(
                 okhttp3.Request.Builder()
