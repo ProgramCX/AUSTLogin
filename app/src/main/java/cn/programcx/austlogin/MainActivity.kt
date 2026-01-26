@@ -1,9 +1,13 @@
 package cn.programcx.austlogin
 
 import android.Manifest
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,11 +28,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.programcx.austlogin.data.model.LoginState
+import cn.programcx.austlogin.network.ApkDownloadService
+import cn.programcx.austlogin.receiver.WifiStateReceiver
 import cn.programcx.austlogin.ui.screens.*
 import cn.programcx.austlogin.ui.theme.AUSTLoginTheme
+import cn.programcx.austlogin.ui.viewmodel.AboutViewModel
 import cn.programcx.austlogin.ui.viewmodel.MainViewModel
 
 class MainActivity : ComponentActivity() {
@@ -39,22 +48,31 @@ class MainActivity : ComponentActivity() {
         // 权限请求结果处理
     }
 
-    @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
+    @OptIn(ExperimentalMaterial3WindowSizeClassApi::class, ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        
+
         // 请求必要权限
         requestNecessaryPermissions()
 
         setContent {
             val viewModel: MainViewModel = viewModel()
+            val aboutViewModel: AboutViewModel = viewModel()
             val appSettings by viewModel.appSettings.collectAsState()
             val userCredentials by viewModel.userCredentials.collectAsState()
             val loginState by viewModel.loginState.collectAsState()
-            
+
             val windowSizeClass = calculateWindowSizeClass(this)
 
+            var updateDialogVisibility by remember { mutableStateOf(false) }
+            val newVersionAvailable by viewModel.hasNewVersion.collectAsState()
+            val updateVersionInfo by viewModel.newVersionInfo.collectAsState()
+            LaunchedEffect(newVersionAvailable){
+                if (newVersionAvailable){
+                    updateDialogVisibility = true
+                }
+            }
             AUSTLoginTheme(
                 themeColor = appSettings.themeColor,
                 darkMode = appSettings.darkMode
@@ -74,11 +92,59 @@ class MainActivity : ComponentActivity() {
                 } else {
                     MainAppContent(
                         viewModel = viewModel,
+                        aboutViewModel = aboutViewModel,
                         windowWidthSizeClass = windowSizeClass.widthSizeClass
+                    )
+                }
+
+                // 更新对话框
+                if (updateDialogVisibility) {
+                    AlertDialog(
+                        onDismissRequest = { updateDialogVisibility = false },
+                        title = { Text(text = "新版本 ${updateVersionInfo?.version} 来袭") },
+                        text = { Text("新版本 ${updateVersionInfo?.version} 已发布！" +
+                                "\n 发布时间：${updateVersionInfo?.releaseDate}" +
+                                "\n 主要更新内容：" +
+                                "\n ${updateVersionInfo?.content}" +
+                                "\n 是否更新？") },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    startUpdateService()
+                                    updateDialogVisibility = false
+                                }
+                            ) {
+                                Text("立即更新", color = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    updateDialogVisibility = false
+                                }
+                            ) {
+                                Text("稍后更新")
+                            }
+                        },
                     )
                 }
             }
         }
+
+        val receiver = WifiStateReceiver()
+        val intentFilter = IntentFilter(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+        registerReceiver(receiver, intentFilter)
+
+        //监听 LiveData 是否需要启动更新服务
+        val aboutViewModel = ViewModelProvider(this)[AboutViewModel::class.java]
+        aboutViewModel.startUpdateServ.observe(this) { shouldStart ->
+            if (shouldStart) {
+                startUpdateService()
+                // 重置状态，防止重复启动
+                aboutViewModel.startUpdateServ.value = false
+            }
+        }
+
     }
 
     private fun requestNecessaryPermissions() {
@@ -103,6 +169,16 @@ class MainActivity : ComponentActivity() {
         if (permissionsToRequest.isNotEmpty()) {
             requestPermissionLauncher.launch(permissionsToRequest.toTypedArray())
         }
+    }
+
+    private fun startUpdateService(){
+        val intent = Intent(this, ApkDownloadService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+
     }
 }
 
@@ -140,11 +216,12 @@ val navigationItems = listOf(
 @Composable
 fun MainAppContent(
     viewModel: MainViewModel,
+    aboutViewModel: AboutViewModel,
     windowWidthSizeClass: WindowWidthSizeClass
 ) {
     var selectedRoute by remember { mutableStateOf("home") }
     var showAboutScreen by remember { mutableStateOf(false) }
-    
+
     val wifiConfigs by viewModel.wifiConfigs.collectAsState()
     val currentWifiInfo by viewModel.currentWifiInfo.collectAsState()
     val loginState by viewModel.loginState.collectAsState()
@@ -156,7 +233,8 @@ fun MainAppContent(
     // 显示关于页面
     if (showAboutScreen) {
         AboutScreen(
-            onNavigateBack = { showAboutScreen = false }
+            onNavigateBack = { showAboutScreen = false },
+            viewModel = aboutViewModel
         )
         return
     }
@@ -190,7 +268,7 @@ fun MainAppContent(
                     }
                 }
             }
-            
+
             // 内容区域
             Scaffold(
                 topBar = {
@@ -317,16 +395,25 @@ private fun NavigationContent(
                 onAddCurrentWifi = { viewModel.addCurrentWifiConfig() },
                 onRemoveWifiConfig = { viewModel.removeWifiConfig(it) },
                 onToggleWifiConfig = { viewModel.updateWifiConfig(it) },
-                onRefreshWifi = { viewModel.refreshWifiInfo() },
+                onRefreshWifi = {
+                    viewModel.refreshWifiInfo()
+                    Toast.makeText(
+                        viewModel.getApplication(),
+                        "已刷新WiFi信息",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
                 onSwitchIspAndLogin = { viewModel.switchIspAndLogin(it) }
             )
         }
+
         "logs" -> {
             LogsScreen(
                 logs = loginLogs,
                 onClearLogs = { viewModel.clearLogs() }
             )
         }
+
         "settings" -> {
             SettingsScreen(
                 userCredentials = userCredentials,

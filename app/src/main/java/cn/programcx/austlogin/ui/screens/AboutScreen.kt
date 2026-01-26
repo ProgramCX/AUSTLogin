@@ -2,6 +2,7 @@ package cn.programcx.austlogin.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -17,28 +18,58 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cn.programcx.austlogin.BuildConfig
+import cn.programcx.austlogin.ui.viewmodel.AboutViewModel
+import cn.programcx.austlogin.ui.viewmodel.MainViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
     onNavigateBack: () -> Unit,
+    viewModel: AboutViewModel,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showUpdateDialog by remember { mutableStateOf(false) }
-
+    val isUpdateAvailable by viewModel.hasNewVersion.collectAsState()
+    val newVersionInfo by viewModel.latestVersionInfo.collectAsState()
     // 检查更新对话框
     if (showUpdateDialog) {
-        AlertDialog(
-            onDismissRequest = { showUpdateDialog = false },
-            title = { Text("检查更新") },
-            text = { Text("当前已是最新版本") },
-            confirmButton = {
-                TextButton(onClick = { showUpdateDialog = false }) {
-                    Text("确定")
-                }
-            }
-        )
+        if (isUpdateAvailable) {
+            AlertDialog(
+                onDismissRequest = { showUpdateDialog = false },
+                title = { Text(text = "新版本 ${newVersionInfo?.version} 来袭") },
+                text = {
+                    Text(
+                        "新版本 ${newVersionInfo?.version} 已发布！" +
+                                "\n 发布时间：${newVersionInfo?.releaseDate}" +
+                                "\n 主要更新内容：" +
+                                "\n ${newVersionInfo?.content}" +
+                                "\n 是否更新？"
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.startUpdateService()
+                            showUpdateDialog = false
+                        }
+                    ) {
+                        Text("立即更新", color = MaterialTheme.colorScheme.primary)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showUpdateDialog = false
+                        }
+                    ) {
+                        Text("稍后更新")
+                    }
+                },
+            )
+        } else {
+            Toast.makeText(context, "当前已是最新版本", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Scaffold(
@@ -107,9 +138,9 @@ fun AboutScreen(
 
             // 功能介绍
             AboutListItem(
-                title = "功能介绍",
+                title = "官方网站",
                 onClick = {
-                    // 可以跳转到功能介绍页面或显示对话框
+                   viewModel.jumpToWebsite()
                 }
             )
 
@@ -121,7 +152,10 @@ fun AboutScreen(
             // 检查新版本
             AboutListItem(
                 title = "检查新版本",
-                onClick = { showUpdateDialog = true }
+                onClick = {
+                    viewModel.checkForUpdates();
+                    showUpdateDialog = true
+                }
             )
 
             HorizontalDivider(
@@ -143,7 +177,7 @@ fun AboutScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                
+
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(

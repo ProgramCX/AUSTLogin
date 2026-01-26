@@ -4,8 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.programcx.austlogin.data.model.*
-import cn.programcx.austlogin.data.repository.DataStoreManager
-import cn.programcx.austlogin.network.CampusNetworkService
+import cn.programcx.austlogin.data.repository.LoginRepository
+import cn.programcx.austlogin.network.AppUpdateService
+import cn.programcx.austlogin.network.VersionInfo
 import cn.programcx.austlogin.util.WifiUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -13,23 +14,23 @@ import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val dataStoreManager = DataStoreManager(application)
-    private val networkService = CampusNetworkService(application)
+    private val loginRepository = LoginRepository.getInstance(application)
+    private val appUpdateService = AppUpdateService(application)
 
     // 用户凭证
-    val userCredentials: StateFlow<UserCredentials> = dataStoreManager.userCredentials
+    val userCredentials: StateFlow<UserCredentials> = loginRepository.userCredentials
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserCredentials())
 
     // 应用设置
-    val appSettings: StateFlow<AppSettings> = dataStoreManager.appSettings
+    val appSettings: StateFlow<AppSettings> = loginRepository.appSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
     // WiFi配置列表
-    val wifiConfigs: StateFlow<List<WifiConfig>> = dataStoreManager.wifiConfigs
+    val wifiConfigs: StateFlow<List<WifiConfig>> = loginRepository.wifiConfigs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // 登录日志
-    val loginLogs: StateFlow<List<LoginLog>> = dataStoreManager.loginLogs
+    val loginLogs: StateFlow<List<LoginLog>> = loginRepository.loginLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // 登录状态
@@ -44,8 +45,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _hasInternet = MutableStateFlow(false)
     val hasInternet: StateFlow<Boolean> = _hasInternet.asStateFlow()
 
+    private val _hasNewVersion = MutableStateFlow(false)
+    val hasNewVersion: StateFlow<Boolean> = _hasNewVersion.asStateFlow()
+
+    private val _newVersionInfo = MutableStateFlow<VersionInfo?>(null)
+    val newVersionInfo: StateFlow<VersionInfo?> = _newVersionInfo.asStateFlow()
+
     init {
         refreshWifiInfo()
+        startRefreshing()
+        checkForAppUpdate()
     }
 
     /**
@@ -66,7 +75,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshWifiInfo()
             
             // 如果还没有互联网，延迟重试几次
-            val retryDelays = listOf(500L, 1000L, 2000L, 3000L) // 重试间隔（毫秒）
+            val retryDelays = listOf(500L, 1000L, 2000L, 3000L, 5000L , 10000L) // 重试间隔（毫秒）
             for (delayMs in retryDelays) {
                 if (_hasInternet.value) break // 已检测到互联网，停止重试
                 delay(delayMs)
@@ -76,26 +85,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * 检查应用更新
+     */
+    private fun checkForAppUpdate() {
+        viewModelScope.launch {
+            val isUpdateNeeded = appUpdateService.checkUpdateNeeded()
+
+            // 需要更新则获取最新版本信息
+            if (isUpdateNeeded) {
+                val versionInfo = appUpdateService.getLatestVersionInfo()
+                _newVersionInfo.value = versionInfo
+            }
+
+            _hasNewVersion.value = isUpdateNeeded
+        }
+    }
+
+
+
+    /**
      * 执行登录（先断开再登录）
      */
     fun login(username: String, password: String, ispType: IspType = IspType.TELECOM) {
         viewModelScope.launch {
             _loginState.value = LoginState.Loading
             
-            val settings = appSettings.value
-            
-            // 先断开现有连接
-            networkService.logout(settings.loginServerIp)
-            // 短暂延迟确保断开生效
-            delay(500)
-            
-            // 根据运营商类型构建完整的用户名
-            val finalUsername = username + ispType.suffix
-            val result = networkService.login(finalUsername, password, settings.loginServerIp)
+            val result = loginRepository.performLogin(username, password, ispType)
             
             if (result.isSuccess) {
                 // 保存凭证（包含运营商类型）
-                dataStoreManager.saveUserCredentials(
+                loginRepository.saveUserCredentials(
                     UserCredentials(username, password, true, ispType)
                 )
                 _loginState.value = LoginState.Success(result.message)
@@ -154,8 +173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _loginState.value = LoginState.Loading
             
-            val settings = appSettings.value
-            val result = networkService.logout(settings.loginServerIp)
+            val result = loginRepository.performLogout()
             
             if (result.isSuccess) {
                 _loginState.value = LoginState.Success(result.message)
@@ -196,7 +214,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val credentials = userCredentials.value
             if (credentials.username.isNotEmpty() && credentials.password.isNotEmpty()) {
                 // 先保存新的运营商类型
-                dataStoreManager.saveUserCredentials(
+                loginRepository.saveUserCredentials(
                     credentials.copy(ispType = ispType)
                 )
                 // 使用新通道登录（login方法内部会先断开再登录）
@@ -212,7 +230,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun logout() {
         viewModelScope.launch {
-            dataStoreManager.saveUserCredentials(
+            loginRepository.saveUserCredentials(
                 userCredentials.value.copy(isLoggedIn = false)
             )
             _loginState.value = LoginState.Idle
@@ -231,7 +249,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun updateCredentials(username: String, password: String) {
         viewModelScope.launch {
-            dataStoreManager.saveUserCredentials(
+            loginRepository.saveUserCredentials(
                 UserCredentials(username, password, userCredentials.value.isLoggedIn)
             )
         }
@@ -242,7 +260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun updateSettings(settings: AppSettings) {
         viewModelScope.launch {
-            dataStoreManager.saveAppSettings(settings)
+            loginRepository.saveAppSettings(settings)
         }
     }
 
@@ -251,7 +269,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun addWifiConfig(ssid: String, bssid: String = "") {
         viewModelScope.launch {
-            dataStoreManager.addWifiConfig(WifiConfig(ssid, bssid))
+            loginRepository.addWifiConfig(WifiConfig(ssid, bssid))
         }
     }
 
@@ -268,7 +286,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun removeWifiConfig(config: WifiConfig) {
         viewModelScope.launch {
-            dataStoreManager.removeWifiConfig(config)
+            loginRepository.removeWifiConfig(config)
         }
     }
 
@@ -277,7 +295,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun updateWifiConfig(config: WifiConfig) {
         viewModelScope.launch {
-            dataStoreManager.updateWifiConfig(config)
+            loginRepository.updateWifiConfig(config)
         }
     }
 
@@ -299,7 +317,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 message = message,
                 actionType = actionType
             )
-            dataStoreManager.addLoginLog(log, appSettings.value.maxLogCount)
+            loginRepository.addLoginLog(log, appSettings.value.maxLogCount)
         }
     }
 
@@ -308,12 +326,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun clearLogs() {
         viewModelScope.launch {
-            dataStoreManager.clearLoginLogs()
+            loginRepository.clearLoginLogs()
         }
     }
 
     /**
      * 检查是否应该自动登录当前WiFi
+     * 使用 LoginRepository 统一的逻辑
      */
     fun shouldAutoLogin(): Boolean {
         val wifiInfo = _currentWifiInfo.value ?: return false
@@ -335,6 +354,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun checkAndAutoLogin() {
         if (shouldAutoLogin()) {
             loginWithSavedCredentials()
+        }
+    }
+
+    fun startRefreshing() {
+        viewModelScope.launch {
+            while (true) {
+               refreshWifiInfo()
+                delay(1_000)
+            }
         }
     }
 }
